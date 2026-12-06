@@ -612,6 +612,11 @@ export function routeEvolutionEdge(from, to, lane, sourcePort, obstacles = [], o
   for (const route of candidates) {
     const links = segments(route);
     let score = links.length * 8;
+    const last = links.at(-1);
+    if (links.length > 1 && last) {
+      const arrivalLength = Math.abs(last[1].x - last[0].x) + Math.abs(last[1].y - last[0].y);
+      score += Math.max(0, (ports.arrowSize ?? 8) + 2 - arrivalLength) * 85;
+    }
     if (sourceDay?.sameDay && route.some(point => point.x < sourceDay.columnStart || point.x >= sourceDay.columnEnd)) {
       score += 10_000;
     }
@@ -627,7 +632,9 @@ export function routeEvolutionEdge(from, to, lane, sourcePort, obstacles = [], o
   }
   if (!best) return null;
   const {route,links} = best;
-  return { source:route[0], target:route.at(-1), segments:links, path: route.map((p,i) => `${i ? "L" : "M"} ${p.x} ${p.y}`).join(" ") };
+  const path = [route[0], ...links.map(([,end]) => end)]
+    .map((point, index) => `${index ? "L" : "M"} ${point.x} ${point.y}`).join(" ");
+  return { source:route[0], target:route.at(-1), segments:links, path };
 }
 
 export function visibleTimelineCards(positions, edges) {
@@ -1014,6 +1021,13 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       viewBox:"0 0 8 8", refX:8, refY:4, orient:"auto", markerUnits:"userSpaceOnUse" });
     marker.append(svg("path", { d:"M0 0 L8 4 L0 8 Z", fill:"#187369" }));
     defs.append(marker);
+    for (let size = 2; size < arrowSize; size++) {
+      const compact = marker.cloneNode(true);
+      compact.setAttribute("id", "evolution-arrow-" + size);
+      compact.setAttribute("markerWidth", size);
+      compact.setAttribute("markerHeight", size);
+      defs.append(compact);
+    }
     plot.append(defs);
     for (const { x, width: tickWidth, month, weekend, drawLine, today } of ticks) {
       if (weekend || today) grid.append(svg("rect", {x,y:0,width:tickWidth,height,fill:today ? "#91c9c0" : "#c9d9ec",opacity:today ? 0.19 : 0.15}));
@@ -1046,8 +1060,12 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       const sameDay = toDate.day !== undefined && transition === toDate.day;
       const route = routeEvolutionEdge(from, to, lane++, port, obstacles, occupied, {
         start, end, sameDay, columnStart:xAt(transition), columnEnd:xAt(transition + 1),
-      }, {from:usedPorts.get(from), to:usedPorts.get(to)});
-      if (!route) continue;
+      }, {from:usedPorts.get(from), to:usedPorts.get(to), arrowSize});
+      if (!route?.segments.length) continue;
+      const [arrivalStart, arrivalEnd] = route.segments.at(-1);
+      const arrivalLength = Math.abs(arrivalEnd.x - arrivalStart.x) + Math.abs(arrivalEnd.y - arrivalStart.y);
+      const headSize = Math.min(arrowSize, Math.max(2, Math.floor(arrivalLength - 1)));
+      const markerId = headSize === arrowSize ? "evolution-arrow" : "evolution-arrow-" + headSize;
       occupied.push(...route.segments);
       sourcePorts.set(from, port + 1);
       reservePort(from, route.source);
@@ -1060,7 +1078,7 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       group.append(title, svg("path", {class:"evolution-edge-halo", d:route.path, fill:"none"}),
         svg("path", {class:"evolution-edge-hit", d:route.path, fill:"none", stroke:"transparent", "stroke-width":arrowSize <= 5 ? 7 : 12}),
         svg("path", { class:"evolution-edge","data-from":edge.from,"data-to":edge.to,"data-from-visit":edge.fromVisit,"data-to-visit":edge.toVisit,"data-transition":edge.type === "switch" ? edge.path : "",d:route.path,fill:"none",stroke:"#187369",
-          "stroke-width":arrowSize <= 5 ? 1.2 : 1.8,"stroke-linejoin":"round","marker-end":"url(#evolution-arrow)" }));
+          "stroke-width":arrowSize <= 5 ? 1.2 : 1.8,"stroke-linejoin":"round","marker-end":"url(#" + markerId + ")" }));
       group.addEventListener("click", () => onDocument(edge.path));
       group.addEventListener("keydown", event => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onDocument(edge.path); }
