@@ -1,17 +1,16 @@
 <h1 align="center">自动科研迭代面板</h1>
 
-<p align="center"><strong>面向计算机科学研究的自动迭代 Skill，配有科研可视化面板。</strong></p>
+<p align="center"><strong>面向计算机科学的自动科研迭代技能与可视化面板</strong></p>
 
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
   <a href="#自动迭代技能">自动迭代技能</a> ·
-  <a href="templates/README.md">十天示例</a> ·
   <a href="visualization/README.md">部署说明</a>
 </p>
 
-[![科研迭代面板预览，展示五版基准、五轮实验、八次运行和同日回切](https://raw.githubusercontent.com/boluwei54-code/autoresearch-dashboard/main/docs/dashboard.png)](docs/dashboard.png)
+[![科研迭代面板，展示测评任务、基准、实验、运行及回切关系](https://raw.githubusercontent.com/boluwei54-code/autoresearch-dashboard/main/docs/dashboard.png)](docs/dashboard.png)
 
-*十天合成科研示例。截图已展开到运行层。12 月 5 日的双向箭头展示了试用新基准后，当天回到冻结版本的过程。点击图片可查看原图。*
+*科研迭代面板。沿时间轴查看实验记录与迭代理由。*
 
 ## 项目功能
 
@@ -26,18 +25,18 @@
 需要 Go 1.24 或更新版本，以及本机 C 编译器。在仓库根目录运行：
 
 ```sh
-./visualization/wblviz register --name "十天科研迭代示例" templates
+./visualization/wblviz register --name "我的研究项目" /path/to/research
 ./visualization/wblviz serve
 ```
 
-打开[本地面板](http://127.0.0.1:8765)，选择「十天科研迭代示例」。将日期定位到 **2026 年 11 月 27 日**，依次展开 **TASK-002 → BM-001_v2 → EX-002**，再点「适应一屏」即可看到示例中的运行链。
+打开[本地面板](http://127.0.0.1:8765)，选择已登记的项目。点击卡片展开下一层，点击箭头查看实验承接或回切的依据。
 
 ## 自动迭代技能
 
 将此仓库安装到 Codex 的技能目录，使用 [SKILL.md](SKILL.md) 声明的技能名调用。结合[迭代指南](references/iteration.md)和[目录规范](references/registry.md)，可以查看何时新建基准、实验或运行，以及各阶段应写回哪些文档。
 
-使用 Node.js 校验示例目录：
+使用 Node.js 校验科研目录：
 
 ```sh
-node visualization/scripts/validate_graph.mjs templates
+node visualization/scripts/validate_graph.mjs /path/to/research
 ```
