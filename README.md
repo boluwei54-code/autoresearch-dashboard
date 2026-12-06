@@ -1,45 +1,41 @@
-<h1 align="center">Autoresearch Dashboard</h1>
+<h1 align="center">自动科研迭代面板</h1>
 
-<p align="center"><strong>A local research timeline and an agent skill for evidence-driven iteration.</strong></p>
+<p align="center"><strong>用自动迭代技能推进实验，用时间轴看清每次承接、换版和回切。</strong></p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#agent-skill">Agent skill</a> ·
-  <a href="templates/README.md">Example workspace</a> ·
-  <a href="visualization/README.md">Deployment</a>
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#自动迭代技能">自动迭代技能</a> ·
+  <a href="templates/README.md">十天示例</a> ·
+  <a href="visualization/README.md">部署说明</a>
 </p>
 
-![Autoresearch Dashboard showing a ten-day timeline with five benchmark versions, two same-day switchbacks, and eight runs in the expanded experiment](docs/dashboard.jpg)
+[![科研迭代面板预览，展示五版基准、五轮实验、八次运行和同日回切](https://raw.githubusercontent.com/boluwei54-code/autoresearch-dashboard/main/docs/dashboard.jpg)](docs/dashboard.jpg)
 
-*The bundled synthetic workspace, expanded from TASK-002 through BM-001_v2 and EX-002 to RUN. The paired arrows on December 5 show a benchmark trial and its reversal.*
+*十天合成科研示例。截图已展开到运行层。12 月 5 日的双向箭头展示了试用新基准后，当天回到冻结版本的过程。点击图片可查看原图。*
 
-## What’s inside
+## 项目功能
 
-- **Dashboard.** Explore tasks, benchmark versions, experiments, and runs on a single timeline. Open a node to read its Markdown record or click an arrow to see why the workflow moved or switched back.
-- **Agent skill.** Define hypotheses, freeze comparison criteria, record the evidence from each run, and document the decision that starts the next experiment.
-- **Local workspace.** Keep research records in Markdown. The Go server reads registered directories and stores the project list in a local SQLite database.
+- **迭代面板。** 在同一张时间图上逐层展开测评任务、基准、实验和运行。点开节点读正文，点开箭头查承接和回切理由。
+- **自动迭代技能。** 运行前写假设和判定标准，运行后把结果、失败和依据写回科研目录，再据此决定下一轮。
+- **本地科研目录。** 用 Markdown 和逐样本表保存证据。Go 服务读取已登记的目录，项目列表存于本机 SQLite。
 
-## Quick start
+## 快速开始
 
-Requires Go 1.24+ and a C compiler for the SQLite driver. Run these commands from the repository root.
+需要 Go 1.24 或更新版本，以及本机 C 编译器。在仓库根目录运行：
 
 ```sh
-./visualization/wblviz register --name "Ten-day research example" templates
+./visualization/wblviz register --name "十天科研迭代示例" templates
 ./visualization/wblviz serve
 ```
 
-Open [the local dashboard](http://127.0.0.1:8765) and select **Ten-day research example**. To reproduce the screenshot, locate **2026-11-27**, expand **TASK-002 → BM-001_v2 → EX-002**, then choose **适应一屏**. The example spans November 27 through December 6, 2026.
+打开[本地面板](http://127.0.0.1:8765)，选择「十天科研迭代示例」。将日期定位到 **2026 年 11 月 27 日**，依次展开 **TASK-002 → BM-001_v2 → EX-002**，再点「适应一屏」即可看到示例中的运行链。
 
-## Agent skill
+## 自动迭代技能
 
-Install this repository as a skill in your agent’s configured skills directory, then invoke the name declared in [SKILL.md](SKILL.md). The skill covers what to write before a run, how to record failures and results, and when to open a new run, experiment, or benchmark version. The [iteration guide](references/iteration.md) and [workspace conventions](references/registry.md) explain how those records become timeline nodes and edges.
+将此仓库安装到 Codex 的技能目录，使用 [SKILL.md](SKILL.md) 声明的技能名调用。结合[迭代指南](references/iteration.md)和[目录规范](references/registry.md)，可以查看何时新建基准、实验或运行，以及各阶段应写回哪些文档。
 
-Validate the example or your own workspace with Node.js.
+使用 Node.js 校验示例目录：
 
 ```sh
 node visualization/scripts/validate_graph.mjs templates
 ```
-
-## 中文说明
-
-这是一个科研迭代面板和 Codex Skill。面板展示 TASK → Benchmark → EX → RUN 的时间线，箭头可以打开承接、切换和回切的理由。Skill 约定如何登记假设、评测口径、结果与下一轮决策。仓库内的[十天案例](templates/README.md)使用合成记录，包含可复算的逐样本示例。
