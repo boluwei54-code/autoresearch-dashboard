@@ -558,12 +558,25 @@ export function routeEvolutionEdge(from, to, lane, sourcePort, obstacles = [], o
     const arrival = targetEnd - targetStart >= 8
       ? {x:horizontalPort(anchorX,targetStart,targetEnd,targetY,usedTargetPorts),y:targetY}
       : {x:horizontalPort(to.x + to.span / 2,to.x,to.x + to.span,targetY,usedTargetPorts),y:targetY};
-    const gap = Math.abs(targetY - sourceY);
-    for (const pad of [Math.min(3, gap / 2), 5, 8, 14, 20, 26]) {
+    const gap = (targetY - sourceY) * direction;
+    if (gap > 0) {
+      // Aligned or staggered neighbors can use the gap between their rows.
+      // Keep both bends in that gap, even if the arrowhead has to be smaller.
+      const midpoint = (sourceY + targetY) / 2;
+      const elbow = [source, {x:source.x,y:midpoint}, {x:arrival.x,y:midpoint}, arrival];
+      const links = segments(elbow);
+      if (!nearbyPort(source, usedSourcePorts) && !nearbyPort(arrival, usedTargetPorts) &&
+          links.every(link => !obstacles.some(card => hitsCard(link, card)) &&
+            !occupied.some(line => overlap(link, line)))) {
+        const path = [source, ...links.map(([,end]) => end)]
+          .map((point, index) => `${index ? "L" : "M"} ${point.x} ${point.y}`).join(" ");
+        return {source, target:arrival, segments:links, path};
+      }
+      candidates.push(elbow);
+    }
+    for (const pad of [3, 5, 8, 14, 20, 26]) {
       const exit = sourceY + direction * pad;
       const entry = targetY - direction * pad;
-      candidates.push([source,{x:source.x,y:(exit + entry) / 2},
-        {x:arrival.x,y:(exit + entry) / 2},arrival]);
       const rails = new Set([
         Math.min(from.x,to.x) - pad,
         Math.max(from.x + from.span,to.x + to.span) + pad,
