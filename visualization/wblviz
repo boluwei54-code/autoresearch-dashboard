@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+go_tool=${WBLVIZ_GO:-go}
+if [ "$go_tool" = "go" ] && ! command -v go >/dev/null 2>&1; then
+  go_tool="$HOME/.local/opt/wblviz-go/bin/go"
+fi
+if ! command -v "$go_tool" >/dev/null 2>&1; then
+  printf '%s\n' '需要 Go 1.24+。请安装 Go，或通过 WBLVIZ_GO 指定 go 的路径。' >&2
+  exit 1
+fi
+cd "$directory/backend"
+exec "$go_tool" run . "$@"

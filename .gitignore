@@ -1,0 +1,4 @@
+.DS_Store
+/visualization/state/
+.env
+.env.*

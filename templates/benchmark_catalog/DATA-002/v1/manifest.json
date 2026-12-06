@@ -1,0 +1,13 @@
+{
+  "dataset": "DATA-002",
+  "version": "v1",
+  "source": "wblreaserch synthetic teaching example",
+  "scope": "Validation sample index. This example supplies simulated IDs and groups only; no raw files or training split are bundled.",
+  "splits": {
+    "validation": {
+      "file": "validation_index.csv",
+      "count": 80,
+      "sha256": "c9d54a1573acf4bfb508c0cbbe3cbef3998415d55a6b811de661548fb96405d6"
+    }
+  }
+}
