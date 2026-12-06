@@ -564,7 +564,19 @@ export function routeEvolutionEdge(from, to, lane, sourcePort, obstacles = [], o
       const entry = targetY - direction * pad;
       candidates.push([source,{x:source.x,y:(exit + entry) / 2},
         {x:arrival.x,y:(exit + entry) / 2},arrival]);
-      for (const x of [Math.min(from.x,to.x) - pad, Math.max(from.x + from.span,to.x + to.span) + pad]) {
+      const rails = new Set([
+        Math.min(from.x,to.x) - pad,
+        Math.max(from.x + from.span,to.x + to.span) + pad,
+      ]);
+      for (const card of obstacles) {
+        const crossesGap = card.y < Math.max(exit, entry) &&
+          card.y + (card.cardHeight ?? CARD_H) > Math.min(exit, entry);
+        if (crossesGap) {
+          rails.add(card.x - pad);
+          rails.add(card.x + card.span + pad);
+        }
+      }
+      for (const x of rails) {
         if (x < 0) continue;
         candidates.push([source,{x:source.x,y:exit},{x,y:exit},{x,y:entry},{x:arrival.x,y:entry},arrival]);
       }
@@ -600,6 +612,9 @@ export function routeEvolutionEdge(from, to, lane, sourcePort, obstacles = [], o
   for (const route of candidates) {
     const links = segments(route);
     let score = links.length * 8;
+    if (sourceDay?.sameDay && route.some(point => point.x < sourceDay.columnStart || point.x >= sourceDay.columnEnd)) {
+      score += 10_000;
+    }
     if (nearbyPort(route[0],usedSourcePorts) || nearbyPort(route.at(-1),usedTargetPorts)) score += 10_000_000;
     for (const [index,link] of links.entries()) {
       if ((index > 0 && hitsCard(link,from)) || (index < links.length - 1 && hitsCard(link,to))) score += 1_000_000;
@@ -1029,8 +1044,9 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       const start = Math.max(from.x, xAt(transition) ?? from.x);
       const end = Math.min(xAt(transition + 1) ?? from.x + from.span, from.x + from.span);
       const sameDay = toDate.day !== undefined && transition === toDate.day;
-      const route = routeEvolutionEdge(from, to, lane++, port, obstacles, occupied, { start, end, sameDay },
-        {from:usedPorts.get(from), to:usedPorts.get(to)});
+      const route = routeEvolutionEdge(from, to, lane++, port, obstacles, occupied, {
+        start, end, sameDay, columnStart:xAt(transition), columnEnd:xAt(transition + 1),
+      }, {from:usedPorts.get(from), to:usedPorts.get(to)});
       if (!route) continue;
       occupied.push(...route.segments);
       sourcePorts.set(from, port + 1);
