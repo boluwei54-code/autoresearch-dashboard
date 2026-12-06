@@ -9,7 +9,7 @@
   <a href="visualization/README.md">部署说明</a>
 </p>
 
-[![科研迭代面板预览，展示五版基准、五轮实验、八次运行和同日回切](https://raw.githubusercontent.com/boluwei54-code/autoresearch-dashboard/main/docs/dashboard.jpg)](docs/dashboard.jpg)
+[![科研迭代面板预览，展示五版基准、五轮实验、八次运行和同日回切](https://raw.githubusercontent.com/boluwei54-code/autoresearch-dashboard/main/docs/dashboard.png)](docs/dashboard.png)
 
 *十天合成科研示例。截图已展开到运行层。12 月 5 日的双向箭头展示了试用新基准后，当天回到冻结版本的过程。点击图片可查看原图。*
 
