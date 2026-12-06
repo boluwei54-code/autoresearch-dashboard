@@ -626,6 +626,11 @@ export function routeEvolutionEdge(from, to, lane, sourcePort, obstacles = [], o
       score += Math.abs(link[1].x-link[0].x)*0.004 + Math.abs(link[1].y-link[0].y)*0.02;
       for (const card of obstacles) if (hitsCard(link,card)) score += 1_000_000;
       for (const line of occupied) score += overlap(link,line)*40;
+      for (let earlier = 0; earlier < index - 1; earlier++) {
+        // A short U-turn can place both legs under the same stroke or halo.
+        const retrace = overlap(link, links[earlier]);
+        if (retrace > 0) score += 100_000 + retrace * 100;
+      }
       if (best && score > best.score) break;
     }
     if (!best || score < best.score) best = { route, links, score };
