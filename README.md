@@ -8,9 +8,9 @@
   <a href="visualization/README.md">部署说明</a>
 </p>
 
-[![科研迭代面板，展示研究议题、测评任务、基准、实验、运行与决策](https://raw.githubusercontent.com/boluwei54-code/autoresearch-dashboard/main/docs/dashboard.png)](docs/dashboard.png)
+[![科研迭代面板，展示研究议题、测评任务、基准、实验、运行与决策](docs/dashboard-timeline.png)](docs/dashboard-timeline.png)
 
-*蓝色条表示科研工作，橙色菱形表示决策。图中两组复核从同一起点分叉，随后汇合。*
+*蓝色条表示科研工作，橙色菱形表示决策。图中展开了长代码任务候选筛查，展示同一天内的六次运行。*
 
 ## 项目功能
 
