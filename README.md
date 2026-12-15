@@ -1,12 +1,16 @@
-<h1 align="center">CS-RSI · 自动科研迭代面板</h1>
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
-<p align="center"><strong>面向计算机科学的自动科研迭代技能与可视化面板</strong></p>
+![CS-RSI：自动科研迭代与可视化面板](docs/cs-rsi.png)
+
+**CS-RSI 是面向计算机科学的 Codex 自动科研 Skill，配有本地可视化面板。** 每次运行前记录假设和判定标准，运行后保存结果和下一步决策。即使换了会话，也能从项目目录查清上次为什么换基准、哪组对照推翻了假设、哪些实验还没跑完。
 
 <p align="center">
   <a href="#快速开始">快速开始</a> ·
   <a href="#自动迭代技能">自动迭代技能</a> ·
   <a href="visualization/README.md">部署说明</a>
 </p>
+
+## 面板实览
 
 [![科研迭代面板，展示研究议题、测评任务、基准、实验、运行与决策](docs/dashboard-timeline.png)](docs/dashboard-timeline.png)
 
