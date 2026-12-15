@@ -26,7 +26,7 @@ var rootFiles = []string{
 }
 
 var sections = []string{
-	"evaluation_tasks", "questions", "benchmarks", "methods", "constraints",
+	"investigations", "evaluation_tasks", "questions", "benchmarks", "methods", "constraints",
 	"experiments", "analyses", "hypotheses", "decisions", "resources",
 }
 

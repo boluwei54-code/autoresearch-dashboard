@@ -1,23 +1,37 @@
-const TYPES = { task: "测评任务", benchmark: "Benchmark", experiment: "实验", run: "运行" };
+const TYPES = { investigation: "研究议题", task: "测评任务", benchmark: "Benchmark", experiment: "实验", run: "运行" };
 const KIND = {
   task: /^TASK-\d+(?:_|$)/,
   benchmark: /^BM-\d+_v\d+$/,
   experiment: /^EX-\d+$/,
   run: /^RUN-\d+$/,
 };
-const BRIDGE = /(?:TASK-\d+_evolution|benchmark_evolution|EX-\d+_decision|RUN-\d+_reflection)\.md$/;
+const BRIDGE = /(?:(?:INV|TASK)-\d+_evolution|benchmark_evolution|EX-\d+_decision|RUN-\d+_reflection)\.md$/;
 const SWITCH = /(?:^|\/)SWITCH-\d{3,}\.md$/;
 const DAY = 86400000;
 const dateLabel = day => new Date(day * DAY).toISOString().slice(0, 10);
 
+// A node folder is any segment matching its level's pattern. Walking segments
+// instead of probing the fixed TASK/BM/EX/RUN depths is what lets a transitional
+// TASK or Benchmark hang RUNs directly beneath it.
 function identity(path) {
   const parts = path.split("/");
-  const positions = [[1, "task"], [3, "benchmark"], [5, "experiment"], [6, "run"]];
+  if (parts[0] === "investigations" && /^INV-\d{3}$/.test(parts[1]) &&
+      (parts.length === 2 || parts[2] === parts[1]+"_progress.md" ||
+       parts[2] === parts[1]+"_evolution.md" || SWITCH.test(path))) {
+    return {id:parts.slice(0,2).join("/"), type:"investigation", code:parts[1]};
+  }
   if (parts[0] !== "evaluation_tasks") return null;
   const valid = [];
-  for (const [at, type] of positions) {
-    if (!KIND[type].test(parts[at] ?? "")) break;
-    valid.push({ id: parts.slice(0, at + 1).join("/"), type, code: parts[at].split(type === "task" ? "_" : "\u0000")[0], parent: valid.at(-1)?.id });
+  for (let at = 1; at < parts.length; at++) {
+    const part = parts[at];
+    if (part.endsWith(".md")) break;
+    const type = Object.keys(KIND).find(key => KIND[key].test(part));
+    if (type) {
+      valid.push({ id: parts.slice(0, at + 1).join("/"), type, code: part.split(type === "task" ? "_" : "\u0000")[0], parent: valid.at(-1)?.id });
+      continue;
+    }
+    // Only the documented container folders may sit between two levels.
+    if (part !== "benchmarks" && part !== "experiments") break;
   }
   return valid.at(-1) ?? null;
 }
@@ -30,8 +44,18 @@ function dayNumber(year, month, day) {
 }
 
 function parseDate(text) {
-  const iso = /^(\d{4})-(\d{2})(?:-(\d{2}))?(?=\D|$)/.exec(text.trim());
-  const chinese = /^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(?:(\d{1,2})\s*日|(上旬|中旬|下旬))?/.exec(text.trim());
+  const trimmed = text.trim();
+  const clock = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?(?=\D|$)/.exec(trimmed);
+  if (clock) {
+    const day = dayNumber(+clock[1], +clock[2], +clock[3]);
+    const [h, mi, s] = [+clock[4], +clock[5], +(clock[6] ?? 0)];
+    if (day === null || h > 23 || mi > 59 || s > 59) return null;
+    const label = `${clock[1]}-${clock[2]}-${clock[3]} ` +
+      `${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    return { day, end: day, label, approximate: false, at: day * 86400 + h * 3600 + mi * 60 + s };
+  }
+  const iso = /^(\d{4})-(\d{2})(?:-(\d{2}))?(?=\D|$)/.exec(trimmed);
+  const chinese = /^(\d{4})\s*年\s*(\d{1,2})\s*月\s*(?:(\d{1,2})\s*日|(上旬|中旬|下旬))?/.exec(trimmed);
   const match = iso ?? chinese;
   if (!match) return null;
   const [, y, m, d, part] = match;
@@ -45,10 +69,14 @@ function parseDate(text) {
   return { day: lo, end: hi, label, approximate: !d || lo !== hi };
 }
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$/;
+
 const field = (text, name) => new RegExp(`^\\s*(?:[-*] +)?(?:\\*\\*)?${name}[：:]\\s*(?:\\*\\*)?([^\\n]+)`, "m").exec(text)?.[1].trim();
 const links = text => [...text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map(m => ({ label: m[1], target: m[2] }));
 
 function mainRank(path) {
+  if (/\/(?:TASK-\d+_definition|benchmark_definition|(?:EX|INV)-\d+_progress|RUN-\d+_record)\.md$/.test(path)) return -1;
   if (/(?:_definition|_progress|_record)\.md$/.test(path)) return 0;
   return BRIDGE.test(path) ? 3 : 1;
 }
@@ -72,14 +100,14 @@ function metadataHeader(text) {
 export function readNodeMetadata(source) {
   const text = metadataHeader(source);
   const rawDate = field(text, "时间");
-  const exact = /^\d{4}-\d{2}-\d{2}$/.test(rawDate ?? "") ? parseDate(rawDate) : null;
+  const exact = DATE_ONLY.test(rawDate ?? "") || DATE_TIME.test(rawDate ?? "") ? parseDate(rawDate) : null;
   const kind = field(text, "时间性质");
   const basis = field(text, "时间依据");
   const name = field(text, "导航名称");
   const status = field(text, "状态");
   const warnings = [];
   if (rawDate !== undefined) {
-    if (!exact && rawDate !== "未核实") warnings.push("时间须为有效的 YYYY-MM-DD 或未核实");
+    if (!exact && rawDate !== "未核实") warnings.push("时间须为有效的 YYYY-MM-DD（可加 HH:MM:SS）或未核实");
     if (exact && !kind) warnings.push("缺少时间性质");
     if (!basis) warnings.push("缺少时间依据");
   }
@@ -114,6 +142,7 @@ export function buildResearchGraph(documents, resolve) {
     node.metadataWarnings = [];
     if (node.type === "run") {
       node.metadataWarnings = meta.warnings;
+      node.batch = field(metadataHeader(documents.get(node.main)), "并行批次");
       if (meta.exact && meta.kind === "运行开始") {
         node.date = { ...meta.exact, kind: meta.kind, basis: meta.basis ?? "" };
       } else if (meta.exact) {
@@ -121,14 +150,18 @@ export function buildResearchGraph(documents, resolve) {
           (meta.basis ? " · " + meta.basis : "");
       }
     }
-    node.parallel = false;
+
     node.bridge = node.docs.find(p => BRIDGE.test(p));
-    const reason = /^##[ \t]+独立理由[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*[^#\s]/m;
-    const decision = /^##[ \t]+关系判定[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*[^#\s]/m;
-    const bridge = documents.get(node.bridge) ?? "";
-    if (node.type !== "experiment" && reason.test(documents.get(node.main))) node.independentReason = node.main;
-    else if (!["benchmark","experiment"].includes(node.type) && field(metadataHeader(bridge), "关系") === "并行" &&
-        (reason.test(bridge) || decision.test(bridge))) node.independentReason = node.bridge;
+  }
+  // TASK paths stay stable. A reference in a decision is not ownership.
+  for (const node of nodes.values()) {
+    if (node.type !== "task") continue;
+    const header = metadataHeader(documents.get(node.main));
+    const refs = links(header.split("\n").filter(line=>field(line,"所属议题")).join("\n"));
+    const target = refs.length === 1 && resolve(node.main,refs[0].target);
+    const owner = target && nodes.get(identity(target)?.id);
+    if (owner?.type === "investigation" && owner.main === target && target.endsWith("_progress.md")) node.parent = owner.id;
+    else issues.push({path:node.main,reason:"所属议题须唯一指向 INV 进展页"});
   }
   // Only recorded RUN dates place nodes on the calendar. Parents span their dated descendants.
   const ranges = new Map();
@@ -162,46 +195,65 @@ export function buildResearchGraph(documents, resolve) {
       /^(?:上一|前一|上游|父版|承接)/.test(section));
     const header = metadataHeader(text);
     const relation = field(header, "关系");
-    const explicit = field(header, "承接节点");
-    if (node.type === "experiment" && relation === "待核实" && !explicit) continue;
-    if (/^并行/.test(relation ?? "") || (!relation && !explicit && /是\*{0,2}并行线|无证据依赖/.test(previous ?? text))) {
-      node.parallel = true;
+    const fork = relation === "分叉";
+    const merge = relation === "汇合";
+    const plan = field(header,"方案起点");
+    if (field(header,"并行起点")) issues.push({path:node.bridge,reason:"决策节点使用分叉起点，调度并行只标在 RUN"});
+    if (plan) {
+      const parent = nodes.get(node.parent);
+      const refs = links(plan);
+      if (!parent || refs.length!==1 || resolve(node.bridge,refs[0].target)!==parent.main ||
+          !fork || field(header,"分叉起点") || field(header,"承接节点") || field(header,"共同决策")) {
+        issues.push({path:node.bridge,reason:"决策节点的方案起点只能单独链接直接父方案"});
+      } else {
+        edges.push({from:parent.id,to:node.id,type:"fork",plan:true,path:node.bridge,
+          decisionPath:parent.main,label:"方案启动 · "+parent.name});
+      }
       continue;
     }
-    if (relation && (relation !== "承接" || !explicit)) {
-      issues.push({ path: node.bridge, reason: "关系字段或承接节点待确认" });
+    const explicit = field(header, fork ? "分叉起点" : "承接节点");
+    if (node.type === "experiment" && relation === "待核实" && !explicit) continue;
+
+    if (relation && (!explicit || !["分叉","汇合","承接"].includes(relation))) {
+      issues.push({path:node.bridge,reason:"决策节点缺少关系或上游"});
       continue;
     }
     const previousWithoutReferences = (previous ?? "").split("\n")
       .filter(line => field(line, "参考文件") === undefined).join("\n");
-    const refs = explicit ? [links(explicit)[0]?.target ?? explicit.replaceAll("\x60", "")] :
+    const refs = explicit ? links(explicit).map(link=>link.target) :
       links(previousWithoutReferences).map(link => link.target);
     const ids = new Set(refs.map(target => {
       const resolved = resolve(node.bridge, target.replace(/\/$/, ""));
       if (nodes.has(resolved)) return resolved;
       return identity(resolved ?? "")?.id;
     }).filter(id => id && id !== node.id && nodes.get(id)?.type === node.type));
-    if (ids.size !== 1) {
-      issues.push({ path: node.bridge, reason: "上游关系待确认" });
+    const upstreams = [...ids];
+    if ((merge ? ids.size < 2 : ids.size !== 1) || (explicit && ids.size !== refs.length) ||
+        upstreams.some(id=>nodes.get(id).parent !== node.parent)) {
+      issues.push({path:node.bridge,reason:"决策节点须指向同父同层的不同上游，汇合至少两个"});
       continue;
     }
-    const upstream = [...ids][0];
-    if (nodes.get(upstream).parent !== node.parent) {
-      issues.push({ path: node.bridge, reason: "跨分支复用记录" });
+    if (!explicit && /无证据依赖|并行线/.test(text)) continue;
+    if (upstreams.some(id=>reaches(graph,node.id,id))) {
+      issues.push({path:node.bridge,reason:"检测到迭代环"});
       continue;
     }
-    if (!explicit && /无证据依赖|并行线/.test(text)) {
-      issues.push({ path: node.bridge, reason: "桥文档记录关系例外" });
+    const shared = field(header,"共同决策");
+    const decisionPath = shared ? resolve(node.bridge,links(shared)[0]?.target ?? "") : node.bridge;
+    if (shared && (links(shared).length!==1 || !documents.has(decisionPath) || !/\/DEC-\d{3}\.md$/.test(decisionPath))) {
+      issues.push({path:node.bridge,reason:"共同决策须指向一份已有 DEC"});
       continue;
     }
-    if (reaches(graph, node.id, upstream)) {
-      issues.push({ path: node.bridge, reason: "检测到迭代环" });
-      continue;
+    for (const upstream of upstreams) {
+      const prior = nodes.get(upstream);
+      if ((fork || merge) && prior.date && node.date && (prior.date.day > node.date.day ||
+          prior.date.at > node.date.at)) issues.push({path:node.bridge,reason:"决策节点上游晚于后继"});
+      if (!graph.has(upstream)) graph.set(upstream,[]);
+      graph.get(upstream).push(node.id);
+      edges.push({from:upstream,to:node.id,type:fork?"fork":merge?"merge":"evolution",
+        path:node.bridge,decisionPath,retained:field(header,"箭头标记")==="并行",annotation:field(header,"箭头标记"),
+        label:field(header,"导航名称") ?? "迭代理由"});
     }
-    if (!graph.has(upstream)) graph.set(upstream, []);
-    graph.get(upstream).push(node.id);
-    edges.push({ from: upstream, to: node.id, type: "evolution", path: node.bridge,
-      label: field(text, "导航名称") ?? "迭代理由" });
   }
   const transitions = [];
   const switches = [];
@@ -222,14 +274,14 @@ export function buildResearchGraph(documents, resolve) {
       issues.push({path, reason:"切换记录缺少有效端点、日期、顺序或理由"});
       continue;
     }
-    switches.push({path, label, from:source.id, to:target.id, day, order, level:target.type, parent:target.parent});
+    switches.push({path, label, branch:field(header,"分支") ?? "", from:source.id, to:target.id, day, order, level:target.type, parent:target.parent});
   }
   const orderCounts = new Map();
   const orderKey = event => JSON.stringify([event.level, event.parent, event.day, event.order]);
   for (const event of switches) orderCounts.set(orderKey(event), (orderCounts.get(orderKey(event)) ?? 0) + 1);
   const lastByScope = new Map();
   for (const event of switches.sort((a,b) => a.day - b.day || a.order - b.order)) {
-    const scope = JSON.stringify([event.level,event.parent]);
+    const scope = JSON.stringify([event.level,event.parent,event.branch]);
     const previous = lastByScope.get(scope);
     if (orderCounts.get(orderKey(event)) !== 1) issues.push({path:event.path, reason:"同层同父的日内顺序重复"});
     else if (previous && previous.to !== event.from) issues.push({path:event.path, reason:"切换链不连续，缺少上一次切换或回切记录"});
@@ -238,7 +290,13 @@ export function buildResearchGraph(documents, resolve) {
       lastByScope.set(scope,event);
     }
   }
-  return { nodes, edges, issues, transitions };
+  const model={documents,nodes,edges,issues,transitions};
+  for (const node of nodes.values()) {
+    const i = LEVELS.indexOf(node.type);
+    if (i>0 && nodes.get(node.parent)?.type !== LEVELS[i-1])
+      issues.push({path:node.main,reason:"五级结构缺失直接上级 "+TYPES[LEVELS[i-1]]+"，须按 INV → TASK → BM → EX → RUN 登记"});
+  }
+  return model;
 
 }
 
@@ -261,7 +319,7 @@ export function activityForDay(model, label) {
   return { active, runs };
 }
 
-const LEVELS = ["task", "benchmark", "experiment", "run"];
+const LEVELS = ["investigation", "task", "benchmark", "experiment", "run"];
 const CARD_W = 146;
 const CARD_H = 50;
 const DAY_DETAILS_WIDTH = 368;
@@ -318,22 +376,16 @@ export function timelineVisits(model) {
   }
   const legacy = model.edges.filter(edge => !duplicates.has(JSON.stringify([edge.from,edge.to])))
     .map(edge => ({...edge, fromVisit:first.get(edge.from) ?? edge.from, toVisit:first.get(edge.to) ?? edge.to}));
-  return {visits, edges:[...legacy,...events]};
+  return {visits,edges:[...legacy,...events]};
 }
 
-export function unlinkedNodes(model, edges = timelineVisits(model).edges) {
-  const endpoints = new Set(edges.flatMap(edge => [edge.from, edge.to]));
-  const scope = node => JSON.stringify([node.type, node.parent]);
-  const counts = new Map();
-  for (const node of model.nodes.values()) counts.set(scope(node), (counts.get(scope(node)) ?? 0) + 1);
-  return new Map([...model.nodes.values()].filter(node => !endpoints.has(node.id)).map(node => [
-    node.id, counts.get(scope(node)) === 1 ? "single" : node.independentReason ? "independent" : "unexplained",
-  ]));
+export function unlinkedNodes(model, edges = timelineVisits(model).edges) {  const endpoints = new Set([...edges, ...model.edges, ...(model.transitions ?? [])].flatMap(edge => edge.plan && model.nodes.get(edge.from)?.type !== "investigation" ? [edge.to] : [edge.from, edge.to]));
+  return new Map([...model.nodes.keys()].filter(id=>!endpoints.has(id)).map(id=>[id,"unexplained"]));
 }
 
 export function missingExperimentPredecessors(model, edges = timelineVisits(model).edges) {
-  const incoming = new Set(edges.map(edge => edge.to));
-  const outgoing = new Set(edges.map(edge => edge.from));
+  const incoming = new Set(edges.filter(edge=>!edge.plan || edge.kind).map(edge => edge.to));
+  const outgoing = new Set(edges.filter(edge=>!edge.plan).map(edge => edge.from));
   const groups = new Map();
   for (const node of model.nodes.values()) {
     if (node.type !== "experiment" || incoming.has(node.id)) continue;
@@ -348,18 +400,18 @@ export function missingExperimentPredecessors(model, edges = timelineVisits(mode
 
 function verticalMetrics(scale) {
   return {
-    rowHeight: Math.max(18, Math.round(ROW * scale)),
-    cardHeight: Math.max(12, Math.min(CARD_H, Math.round(CARD_H * scale))),
+    rowHeight: Math.max(8, Math.min(CARD_H, Math.round(CARD_H * scale))) + Math.max(12, Math.round(46 * scale)),
+    cardHeight: Math.max(8, Math.min(CARD_H, Math.round(CARD_H * scale))),
     bandHeader: Math.max(13, Math.min(HEADER, Math.round(HEADER * scale))),
     bandPadding: Math.max(3, Math.min(8, Math.round(8 * scale))),
   };
 }
 
 export function layoutTimeline(model, availableWidth, scale = "daily", today = currentCalendarDay(), expandedDate = "", visible = new Set(model.nodes.keys()), verticalScale = 1, horizontalScale = 1, availableHeight = Infinity) {
-  const groups = new Set([...visible].map(id => model.nodes.get(id)?.type));
+
   const fits = scale => {
     const size = verticalMetrics(scale);
-    return visible.size * size.rowHeight + groups.size * (size.bandHeader + size.bandPadding) <= availableHeight - 46;
+    return visible.size * size.rowHeight <= availableHeight - 46;
   };
   let fit = 1;
   if (Number.isFinite(availableHeight)) {
@@ -375,14 +427,16 @@ export function layoutTimeline(model, availableWidth, scale = "daily", today = c
   const appliedVertical = Math.max(0.08, fit * verticalScale);
   const {rowHeight,cardHeight,bandHeader,bandPadding} = verticalMetrics(appliedVertical);
   const { nodes } = model;
-  const {visits, edges} = timelineVisits(model);
-  const tasks = [...nodes.values()].filter(node => node.type === "task")
+  const {visits, edges: reasons} = timelineVisits(model);
+  const edges = reasons;
+  const tasks = [...nodes.values()].filter(node => node.type === "task" || node.type === "investigation")
     .sort((a,b) => (a.date?.day ?? Infinity) - (b.date?.day ?? Infinity) || a.id.localeCompare(b.id));
   const dated = [...visits.values()].filter(visit => visit.day !== undefined);
-  const unknownTasks = tasks.filter(task => [...nodes.values()].some(node => visible.has(node.id) && visits.get(node.id)?.day === undefined &&
-    (node.id === task.id || node.id.startsWith(task.id + "/"))));
+  const unknownGroups = new Set([...visits.values()].filter(v=>visible.has(v.nodeId) && v.day === undefined)
+    .map(v=>v.nodeId.split("/").slice(0,2).join("/")));
+  const unknownTasks = tasks.filter(node=>unknownGroups.has(node.id));
   const unknownIndex = new Map(unknownTasks.map((task, i) => [task.id, i]));
-  const dateStart = 163;
+  const dateStart = availableWidth < 680 ? 145 : 244;
   const current = parseDate(today);
   const yearEnd = dayNumber(Number(today.slice(0, 4)), 12, 31);
   const minimum = Math.min(current.day, ...dated.map(visit => visit.day));
@@ -391,17 +445,56 @@ export function layoutTimeline(model, availableWidth, scale = "daily", today = c
   const dayCount = maximum - minimum + 1;
   const overviewWidth = dayCount <= 31 ? 58 : dayCount <= 92 ? 24 : dayCount <= 400 ? 7 : 3;
   const hasVisibleSwitch = edges.some(edge => edge.type === "switch" && visible.has(edge.to));
-  const fitDayWidth = Math.max(16, availableWidth / 10);
+  const fitDayWidth = Math.max(36, (availableWidth - dateStart) / 10);
   const dayWidth = scale === "overview" ? Math.max(overviewWidth, hasVisibleSwitch ? CARD_W + 12 : 0) :
     Math.max(12, fitDayWidth * horizontalScale);
   const cardWidth = scale === "daily" ? Math.min(CARD_W, Math.max(10, dayWidth - Math.min(16, dayWidth / 3))) : CARD_W;
   const expandedDay = scale === "daily" ? parseDate(expandedDate)?.day : undefined;
   const extraWidth = expandedDay >= minimum && expandedDay <= maximum ? DAY_DETAILS_WIDTH : 0;
   const daySlots = new Map();
+  // Rank starts within each day. Dependencies constrain display, never the reverse.
+  const byDay = new Map();
   for (const visit of dated) {
-    if (visible.has(visit.nodeId) && visit.slot) daySlots.set(visit.day, Math.max(visit.slot, daySlots.get(visit.day) ?? 0));
+    if (!visible.has(visit.nodeId)) continue;
+    if (!byDay.has(visit.day)) byDay.set(visit.day, []);
+    byDay.get(visit.day).push(visit);
   }
-  const slotWidth = cardWidth + 14;
+  const clocks = new Map();
+  for (const n of nodes.values()) {
+    if (n.type !== "run" || !Number.isFinite(n.date?.at)) continue;
+    for (const ancestor of lineage(nodes,n.id)) {
+      const key = ancestor.id + ":" + n.date.day;
+      clocks.set(key,Math.min(clocks.get(key) ?? Infinity,n.date.at));
+    }
+  }
+  for (const [day,items] of byDay) {
+    const pending = new Set(items.map(v=>v.key));
+    const before = new Map(items.map(v=>[v.key,[]]));
+    for (const e of edges) if (pending.has(e.fromVisit) && pending.has(e.toVisit))
+      before.get(e.toVisit).push(e.fromVisit);
+    for (const v of items) {
+      const parent = nodes.get(v.nodeId).parent;
+      const starts = items.filter(t=>t.nodeId===parent);
+      if (starts.length && !dated.some(t=>t.nodeId===parent && t.day<day && t.end>=day))
+        before.get(v.key).push(starts[0].key);
+    }
+    const clock = v=>clocks.get(v.nodeId+":"+day) ?? Infinity;
+    items.sort((a,b)=>clock(a)-clock(b) || (a.event?.order ?? 0)-(b.event?.order ?? 0)
+      || a.nodeId.localeCompare(b.nodeId) || a.key.localeCompare(b.key));
+    let slot = -1, previous;
+    while (pending.size) {
+      const v = items.find(t=>pending.has(t.key) && !before.get(t.key).some(k=>pending.has(k)))
+        ?? items.find(t=>pending.has(t.key));
+      const parallel = previous && Number.isFinite(clock(v)) && clock(v)===clock(previous)
+        && !before.get(v.key).length && !v.event && !previous.event;
+      if (!parallel) slot++;
+      v.slot = slot;
+      pending.delete(v.key);
+      previous = v;
+    }
+    if (slot>0) daySlots.set(day,slot);
+  }
+  const slotWidth = cardWidth + 20;
   const switchWidths = new Map([...daySlots].map(([day,count]) => [day, count * slotWidth]));
   const switchPadding = [...switchWidths.values()].reduce((sum,width) => sum + width, 0);
   const dateWidth = (dayCount + 1) * dayWidth + COLUMN + extraWidth + switchPadding;
@@ -424,8 +517,8 @@ export function layoutTimeline(model, availableWidth, scale = "daily", today = c
     const monthStart = dom === 1;
     const weekStart = date.getUTCDay() === 1;
     // Fine granularity: every day. Coarse: only month starts (plus week starts at medium width).
-    const drawLine = label === today || dayWidth >= 40 || monthStart || (dayWidth >= 18 && weekStart);
-    const showLabel = label === today || dayWidth >= 40 || monthStart;
+    const drawLine = daySlots.has(day) || label === today || dayWidth >= 40 || monthStart || (dayWidth >= 18 && weekStart);
+    const showLabel = dayWidth >= 25 || daySlots.has(day) || label === today || monthStart;
     ticks.push({
       x: xAt(day), width: xAt(day + 1) - xAt(day), label, drawLine, showLabel, today: label === today,
       month: day === minimum || monthStart ? label.slice(0,7) : "",
@@ -478,7 +571,43 @@ export function layoutTimeline(model, availableWidth, scale = "daily", today = c
     bands.push({ type, y, height, count:group.length, lanes });
     y += height;
   }
-  return { width, height:y, positions, bands, ticks, dayWidth, xAt, unknownStart, unknownTasks, displayEdges:edges, switchWidths, cardHeight, bandHeader, cardWidth, appliedVertical, fit };
+  // Stable depth-first ordering keeps every expanded subtree contiguous.
+  const rows = new Map();
+  const children = new Map();
+  for (const position of positions.values()) {
+    const node = nodes.get(position.visit.nodeId);
+    if (!rows.has(node.id)) {
+      rows.set(node.id,[]);
+      if (!children.has(node.parent)) children.set(node.parent,[]);
+      children.get(node.parent).push(node);
+    }
+    rows.get(node.id).push(position);
+  }
+  // Cover child starts without bridging a departure and a later return.
+  for (const child of [...positions.values()].reverse()) {
+    const parentId = nodes.get(child.visit.nodeId).parent;
+    const parent = rows.get(parentId)?.filter(p=>p.visit.day<=child.visit.day &&
+      (p.visit.end>=child.visit.end || edges.some(e=>e.fromVisit===p.visit.key && e.day===child.visit.end)) && p.x<=child.x).sort((a,b)=>b.x-a.x)[0];
+    if (!parent) continue;
+    const next = rows.get(parentId).filter(p=>p.x>parent.x).sort((a,b)=>a.x-b.x)[0];
+    const end = Math.min(child.x+child.span,next ? next.x-12 : Infinity);
+    parent.span = Math.max(parent.span,end-parent.x);
+  }
+  const treeRows = [];
+  y = 0;
+  function appendBranch(node,depth) {
+    const top = y;
+    for (const position of rows.get(node.id)) position.y = top+bandPadding;
+    treeRows.push({node,depth,top,height:rowHeight});
+    y += rowHeight;
+
+  }
+  for (const node of rows.keys()) {
+    const item = nodes.get(node);
+    appendBranch(item,lineage(nodes,item.id).length-1);
+  }
+  for (const band of bands) band.y = treeRows.find(row=>row.node.type===band.type)?.top ?? 0;
+  return { width, height:y, treeRows, positions, bands, ticks, dayWidth, xAt, unknownStart, unknownTasks, displayEdges:edges, switchWidths, cardHeight, bandHeader, cardWidth, appliedVertical, fit };
 }
 
 function segments(points) {
@@ -621,6 +750,18 @@ export function routeEvolutionEdge(from, to, lane, sourcePort, obstacles = [], o
       }
     }
   }
+  if (sourceDay && !sourceDay.sameDay) {
+    const down = to.y > from.y;
+    const y = down ? from.y+fromHeight : from.y;
+    const source = {x:horizontalPort(anchorX,dayStart,dayEnd,y,usedSourcePorts),y};
+    const dest = {x:to.x+to.span,y:to.y+toHeight/2};
+    const blocked = obstacles.filter(c=>c.y>Math.min(from.y,to.y) && c.y<Math.max(from.y,to.y));
+    for (const pad of [5,9,13]) {
+      const rail = Math.max(dest.x,...blocked.map(c=>c.x+c.span))+pad;
+      const exit = y+(down?pad:-pad);
+      candidates.push([source,{x:source.x,y:exit},{x:rail,y:exit},{x:rail,y:dest.y},dest]);
+    }
+  }
   let best;
   for (const route of candidates) {
     const links = segments(route);
@@ -680,14 +821,32 @@ export function visibleTimelineCards(positions, edges) {
   return {cards,cardForVisit};
 }
 
-export function createTimeline(container, { onDocument, onBack, onViewChange }) {
+export function decisionPoint(segments, cards, placed) {
+  const length = ([a,b]) => Math.abs(a.x-b.x)+Math.abs(a.y-b.y);
+  const candidates = [...segments].sort((a,b)=>length(b)-length(a));
+  for (const margin of [8,6,4.5]) for (const [a,b] of candidates) {
+    const steps = Math.ceil(length([a,b])/2);
+    for (let i=0;i<=steps;i++) {
+      const ratio = 0.5 + (i%2 ? -1 : 1)*Math.ceil(i/2)/(steps+2);
+      const x = a.x+(b.x-a.x)*ratio;
+      const y = a.y+(b.y-a.y)*ratio;
+      if (placed.some(p=>Math.abs(p.x-x)<2*margin+2 && Math.abs(p.y-y)<2*margin+2)) continue;
+      if (cards.some(c=>x>c.x-margin && x<c.x+c.span+margin && y>c.y-margin && y<c.y+c.cardHeight+margin)) continue;
+      return {x,y};
+    }
+  }
+  const [a,b] = candidates[0];
+  return {x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+}
+
+export function createTimeline(container, { onDocument, onBack, onViewChange, projectDocuments }) {
   let model = null;
   let selected = "";
   let availableHeight = 0;
   let branch = [];
+
   let zoom = 0;
   let heldHorizontal = null;
-  let preserveTrackScale = null;
   let previousRanges = [];
   let zoomAnchor = null;
   let zoomAt = () => {};
@@ -728,11 +887,12 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
     const hasChildren = new Set([...nodes.values()].map(node => node.parent));
     const previous = container.querySelector(".timeline-scroll");
     const horizontalFactor = heldHorizontal ?? horizontalFor(zoom);
-    let verticalFactor = 2 ** Math.max(0, zoom);
+    const verticalFactor = 2 ** Math.max(0, zoom);
     const oldLeft = previous?.scrollLeft ?? 0;
     const oldTop = previous?.scrollTop ?? 0;
     const oldVerticalFactor = Number(previous?.dataset.appliedVertical ?? verticalFactor);
-    const oldOrigin = oldLeft + 163;
+    const gutter = (previous?.clientWidth || container.clientWidth - 34) < 680 ? 145 : 244;
+    const oldOrigin = oldLeft + gutter;
     const previousDates = [...(previous?.querySelectorAll(".day-tick") ?? [])];
     const previousDateIndex = previousDates.findLastIndex(tick => parseFloat(tick.style.left) <= oldOrigin);
     const previousDate = previousDates[previousDateIndex];
@@ -740,13 +900,13 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
     const previousEnd = parseFloat(previousDates[previousDateIndex + 1]?.style.left);
     const dayFraction = (oldOrigin - previousStart) / (previousEnd - previousStart);
     const bar = make("div", "", "timeline-bar");
-    bar.append(make("h3", "科研迭代总图"));
+    bar.append(make("h3", model.projectName || "科研工作台"));
     bar.append(make("p", nodes.size + " 个节点 · " +
-      [...nodes.values()].filter(node => node.type === "run" && node.date).length + " 个 RUN 开始日已核实", "timeline-status"));
-    const switchIssues = model.issues.filter(issue => SWITCH.test(issue.path));
+      [...nodes.values()].filter(node => node.type === "run" && node.date).length + " 次运行", "timeline-status"));
+    const switchIssues = model.issues.filter(issue => SWITCH.test(issue.path)||issue.reason.startsWith("五级结构"));
     if (switchIssues.length) {
       const details = make("details", "", "timeline-status");
-      details.append(make("summary", "切换记录待核对 " + switchIssues.length));
+      details.append(make("summary", "决策待核对 " + switchIssues.length));
       for (const issue of switchIssues) {
         const button = make("button", issue.reason + " · " + issue.path);
         button.addEventListener("click", () => onDocument(issue.path));
@@ -754,49 +914,53 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       }
       bar.append(details);
     }
-    const back = make("button", "返回主页面", "timeline-back");
+    const back = make("button", "‹  全部项目", "timeline-back");
     back.type = "button";
     back.addEventListener("click", () => onBack?.());
-    bar.append(back);
+    const documents = projectDocuments?.(branch) ?? [];
+    if (documents.length) {
+      const menu = make("details", "", "timeline-doc-menu");
+      menu.append(make("summary", "科研文档"));
+      const list = make("div", "", "timeline-doc-list");
+      for (const {path, label} of documents) {
+        const button = make("button", label);
+        button.type = "button";
+        button.addEventListener("click", () => { menu.open = false; onDocument(path); });
+        list.append(button);
+      }
+      menu.append(list);
+      bar.append(menu);
+    }
+    bar.prepend(back);
+    bar.append(make("span","◆ 决策","logic-key"));
     container.replaceChildren(bar);
     if (!nodes.size) {
       container.append(make("p", "当前目录暂无可绘制的科研记录。"));
       return;
     }
     const view = make("div", "", "timeline-scroll");
+    view.style.setProperty("--gutter", gutter + "px");
     view.setAttribute("aria-label", "科研项目全层级时间图");
     view.tabIndex = 0;
     view.dataset.horizontalZoom = horizontalFactor;
     view.dataset.verticalZoom = verticalFactor;
     container.append(view);
     const layoutWidth = previous?.clientWidth || container.clientWidth - 34;
-    const layoutHeight = availableHeight || Math.max(100, container.clientHeight - 90);
-    const layOut = () => layoutTimeline(model, layoutWidth, "daily", currentCalendarDay(), expandedDate, visible,
+    const layoutHeight = Math.max(100,(availableHeight || container.clientHeight - 90));
+    const graph = layoutTimeline(model, layoutWidth, "daily", currentCalendarDay(), expandedDate, visible,
       verticalFactor, horizontalFactor, layoutHeight);
-    let graph = layOut();
-    if (preserveTrackScale !== null) {
-      const detail = Math.max(0, Math.log2(preserveTrackScale / graph.fit));
-      preserveTrackScale = null;
-      if (detail > 0) {
-        heldHorizontal = horizontalFactor < 1 ? horizontalFactor : null;
-        zoom = detail;
-        verticalFactor = 2 ** zoom;
-        graph = layOut();
-      }
-    }
-    view.dataset.verticalZoom = verticalFactor;
     view.dataset.appliedVertical = graph.appliedVertical;
     view.classList.toggle("timeline-dense", graph.appliedVertical <= 0.75);
     view.classList.toggle("timeline-condensed", graph.appliedVertical <= 0.55);
     view.classList.toggle("timeline-micro", graph.cardHeight < 17);
     const { width, height, positions, bands, ticks, dayWidth, xAt, unknownStart, unknownTasks, displayEdges, switchWidths, cardHeight, bandHeader, cardWidth, appliedVertical } = graph;
     const unlinked = unlinkedNodes(model, displayEdges);
-    const missingExperimentEdges = missingExperimentPredecessors(model, displayEdges);
+    const missingExperimentEdges = missingExperimentPredecessors(model, [...displayEdges, ...model.edges, ...(model.transitions ?? [])]);
     const jumps = make("nav", "", "timeline-jumps");
     jumps.setAttribute("aria-label", "跳到层级");
     for (const band of bands) {
       const jump = make("button", TYPES[band.type] + " " + band.count);
-      jump.addEventListener("click", () => { view.scrollTop = band.y; publish(); });
+      jump.addEventListener("click", () => { view.scrollTop = band.y + (view.querySelector(".timeline-stage")?.offsetTop ?? 45) - 45; publish(); });
       jumps.append(jump);
     }
     const contextRow = make("div", "", "timeline-context");
@@ -862,7 +1026,7 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
         const exact = ticks.find(tick => tick.label === dateInput.value);
         // With a coarse axis the requested day may have no tick; jump to the nearest one at or after it.
         const target = exact ?? ticks.find(tick => tick.label >= dateInput.value) ?? ticks.at(-1);
-        if (target) { view.scrollLeft = Math.max(0, target.x - 163); focusDay(target.label); publish(); }
+        if (target) { view.scrollLeft = Math.max(0, target.x - gutter); focusDay(target.label); publish(); }
       });
       go.append(dateInput);
       jumps.append(go);
@@ -870,7 +1034,7 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       if (pendingRuns) {
         const pending = make("button", "日期待确认 " + pendingRuns);
         pending.addEventListener("click", () => {
-          view.scrollLeft = Math.max(0, unknownStart - 163);
+          view.scrollLeft = Math.max(0, unknownStart - gutter);
           view.scrollTop = 0;
           focusDay("");
           publish();
@@ -885,7 +1049,7 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
     const monthTicks = [];
     for (const tick of ticks) {
       if (tick.showLabel) {
-        const label = make("button", tick.label.slice(-2) + (tick.today ? " · 今天" : ""), "time-tick day-tick" + (tick.today ? " today-tick" : ""));
+        const label = make("button", tick.label.slice(-2) + (tick.today && tick.width >= 78 ? " · 今天" : ""), "time-tick day-tick" + (tick.today ? " today-tick" : ""));
         label.type = "button";
         label.dataset.date = tick.label;
         label.title = tick.label;
@@ -991,62 +1155,57 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
     });
     view.append(axis);
     function updateVisibleMonth() {
-      const visibleLeft = view.scrollLeft;
-      const index = ticks.findLastIndex(tick => tick.x <= visibleLeft + 12);
-      const month = ticks[Math.max(0,index)]?.label.slice(0,7);
-      const label = unknownTasks.length && visibleLeft + 163 >= unknownStart ? "日期待确认" : month ?? "";
-      for (const monthTick of monthTicks) monthTick.element.hidden = monthTick.x < visibleLeft + 76;
-      const first = ticks.find(tick => tick.x + tick.width > visibleLeft);
-      const last = tickAt(visibleLeft + view.clientWidth - 8) ?? (first && ticks.at(-1));
-      rangeLabel.textContent = first && last ? first.label + " 至 " + last.label : "日期待确认";
-      if (axisLabel.textContent !== label) axisLabel.textContent = label;
+      view.style.setProperty("--plot-left",(view.scrollLeft + gutter)+"px");
+      const left = view.scrollLeft + gutter;
+      const first = ticks.find(t=>t.x+t.width>left+1);
+      const last = tickAt(view.scrollLeft + view.clientWidth - 8) ?? ticks.at(-1);
+      axisLabel.textContent = first?.label.slice(0,7) ?? "日期待确认";
+      for (const m of monthTicks) m.element.hidden = m.x < left;
+      rangeLabel.textContent = first && last ? first.label+" 至 "+last.label : "日期待确认";
     }
-
-
     const stage = make("div", "", "timeline-stage");
     stage.style.width = width + "px";
     stage.style.height = height + "px";
-    for (const band of bands) {
-      const stripe = make("div", "", "timeline-band");
-      stripe.style.top = band.y + "px";
-      stripe.style.height = band.height + "px";
-      const heading = make("div", "", "timeline-band-heading");
-      heading.append(make("strong", TYPES[band.type]), make("small", String(band.count)));
-      stripe.append(heading);
+    const tree = make("div","","tree-labels");
+    tree.style.width = gutter-5+"px";
+    const sections = new Set();
+    for (const {node,depth,top,height:rowHeight} of graph.treeRows) {
+      const stripe = make("div","","timeline-band");
+      stripe.style.top = top+"px";
+      stripe.style.height = rowHeight+"px";
       stage.append(stripe);
-      for (const [index, lane] of band.lanes.entries()) {
-        const group = make("div", "", "timeline-lane");
-        group.dataset.parent = lane.parent;
-        group.dataset.level = band.type;
-        group.style.top = lane.y + "px";
-        group.style.height = lane.height + "px";
-        if (index % 2 === 1) group.classList.add("timeline-lane-alt");
-        const ancestors = lineage(nodes, lane.parent).reverse();
-        const parent = ancestors.at(-1);
-        const label = make("button", ancestors.map(node => node.code).join(" / "), "timeline-lane-label");
-        label.title = ancestors.map(node => node.code + " · " + node.name).join(" / ");
-        label.append(make("span", " · " + parent.name));
-        label.addEventListener("click", () => open(parent.main, parent.id));
-        heading.append(label);
-        stage.append(group);
+      const label = make("div","","tree-row");
+      label.dataset.active = String(parents.has(node.id));
+      if (!sections.has(node.type)) {
+        sections.add(node.type);
+        label.dataset.section = stripe.dataset.section = String.fromCharCode(96 + sections.size);
       }
+      label.style.top = top+"px";
+      label.style.height = rowHeight+"px";
+      label.style.paddingLeft = gutter < 200 ? "3px" : "21px";
+      const toggle = make("button",parents.has(node.id)?"▾":"▸");
+      toggle.hidden = !hasChildren.has(node.id);
+      toggle.setAttribute("aria-label","展开或折叠 "+node.name);
+      toggle.onclick = () => cards.get(rowsByNode.get(node.id))?.click();
+      const text = make("button",node.code+" "+node.name);
+      text.title = "查看正文 · "+node.name;
+      text.onclick = () => onDocument(node.main);
+      label.append(toggle,text);
+      const state = missingExperimentEdges.has(node.id) ? "unexplained" : unlinked.get(node.id);
+      if (state) {
+        const tag = make("button","缺边","relation-state");
+        tag.title = "缺少有效来源";
+        tag.style.cssText = "flex:none;margin-left:auto;font-size:10px;color:"+(state==="unexplained"?"#ba2828":"#506684");
+        tag.onclick = () => onDocument(node.main);
+        label.append(tag);
+      }
+      tree.append(label);
     }
+    stage.append(tree);
     const grid = svg("svg", {width,height, class:"timeline-grid", "aria-hidden":"true"});
     const plot = svg("svg", {width,height, class:"timeline-edges", "aria-label":"实验迭代连线"});
-    const defs = svg("defs", {});
-    const arrowSize = Math.min(8, Math.max(4, verticalMetrics(appliedVertical).rowHeight - cardHeight - 2));
-    const marker = svg("marker", { id:"evolution-arrow", markerWidth:arrowSize, markerHeight:arrowSize,
-      viewBox:"0 0 8 8", refX:8, refY:4, orient:"auto", markerUnits:"userSpaceOnUse" });
-    marker.append(svg("path", { d:"M0 0 L8 4 L0 8 Z", fill:"#187369" }));
-    defs.append(marker);
-    for (let size = 2; size < arrowSize; size++) {
-      const compact = marker.cloneNode(true);
-      compact.setAttribute("id", "evolution-arrow-" + size);
-      compact.setAttribute("markerWidth", size);
-      compact.setAttribute("markerHeight", size);
-      defs.append(compact);
-    }
-    plot.append(defs);
+    const gap = verticalMetrics(appliedVertical).rowHeight - cardHeight;
+    const arrowSize = Math.min(7, Math.max(3, gap * 0.24));
     for (const { x, width: tickWidth, month, weekend, drawLine, today } of ticks) {
       if (weekend || today) grid.append(svg("rect", {x,y:0,width:tickWidth,height,fill:today ? "#91c9c0" : "#c9d9ec",opacity:today ? 0.19 : 0.15}));
       if (!drawLine) continue;
@@ -1064,14 +1223,78 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
     }
     let lane = 0;
     const occupied = [];
+    const decisionLayer = make("div","","decision-layer");
+    const decisionPositions = [];
+    const paths = [];
+    const junctions = new Map();
+    const junctionCards = [];
+    const place = (point,edge,label) => {
+      decisionPositions.push(point);
+      const button = make("button","","logic-node");
+      button.title = label;
+      button.setAttribute("aria-label",label);
+      button.dataset.decision = edge.decisionPath ?? edge.path;
+      button.style.left = point.x+"px";
+      button.style.top = point.y+"px";
+      button.onclick = () => onDocument(button.dataset.decision);
+      decisionLayer.append(button);
+      return button;
+    };
     for (const edge of displayEdges) {
+      if (!cardForVisit.has(edge.fromVisit) || !cardForVisit.has(edge.toVisit)) continue;
+      if (edge.type!=="merge" && edge.type!=="fork") {
+        paths.push(edge);
+        continue;
+      }
+      const key = JSON.stringify([edge.decisionPath,edge.type,edge.type==="merge"?edge.toVisit:edge.fromVisit]);
+      if (!junctions.has(key)) junctions.set(key,[]);
+      junctions.get(key).push(edge);
+    }
+    for (const [key,group] of junctions) {
+      const edge = group[0];
+      if (group.length===1) { paths.push(edge); continue; }
+      const merge = edge.type==="merge";
+      const anchor = cardForVisit.get(merge?edge.toVisit:edge.fromVisit);
+      const firstChild = Math.min(...group.map(e=>cardForVisit.get(e.toVisit).x));
+      const rail = firstChild-13;
+      const targets = group.map(e=>cardForVisit.get(e.toVisit));
+      const bus = !merge && rail>gutter+4 && targets.every(t=>t.y>anchor.y &&
+        ![...cardPositions.values()].some(c=>c!==t && c.y>anchor.y && c.y<=t.y &&
+          c.x+c.span>=rail-2 && (c.y<t.y ? c.x<=rail+2 : c.x<t.x)));
+      const x = bus ? rail : Math.min(anchor.x+anchor.span-5,Math.max(anchor.x,merge ? anchor.x : firstChild)+Math.min(16,anchor.span/2));
+      const y = merge ? anchor.y-gap/2 : anchor.y+anchor.cardHeight+gap/2;
+      const launchDay = merge ? anchor.visit.day : Math.min(...group.map(e=>cardForVisit.get(e.toVisit).visit.day));
+      const visit = {...anchor.visit,key,...(Number.isFinite(launchDay)?{day:launchDay,end:launchDay}:{})};
+      const radius = Math.min(6,gap/5);
+      const junction = {x:x-8,y:y-radius,span:16,cardHeight:radius*2,visit};
+      cardForVisit.set(key,junction);
+      junctionCards.push(junction);
+
+      place({x,y},edge,(merge?"汇合":"分叉")+" · "+edge.label);
+      paths.push({...edge,junction:true,...(merge?{fromVisit:key}:{toVisit:key})});
+      if (bus) {
+        const bottom = Math.max(...targets.map(t=>t.y+t.cardHeight/2));
+        const d = [`M ${x} ${y} V ${bottom}`];
+        occupied.push([{x,y},{x,y:bottom}]);
+        for (const t of targets) {
+          const cy=t.y+t.cardHeight/2, a=arrowSize;
+          d.push(`M ${x} ${cy} H ${t.x} M ${t.x-a} ${cy-a*.55} L ${t.x} ${cy} L ${t.x-a} ${cy+a*.55}`);
+          occupied.push([{x,y:cy},{x:t.x,y:cy}]);
+        }
+        plot.append(svg("path",{class:"evolution-edge",d:d.join(" "),fill:"none",stroke:"#586987","stroke-width":1.3}));
+        continue;
+      }
+      for (const item of group)
+        paths.push({...item,junction:true,...(merge?{toVisit:key}:{fromVisit:key})});
+    }
+    for (const edge of paths) {
       const from = cardForVisit.get(edge.fromVisit);
       const to = cardForVisit.get(edge.toVisit);
       if (!from || !to) continue;
       const port = sourcePorts.get(from) ?? 0;
-      const obstacles = [...cardPositions.values()].filter(position => position !== from && position !== to);
+      const obstacles = [...cardPositions.values(),...junctionCards].filter(position => position !== from && position !== to);
       const fromDate = from.visit;
-      const toDate = positions.get(edge.toVisit).visit;
+      const toDate = (positions.get(edge.toVisit) ?? to).visit;
       const transition = Math.max(fromDate.day, Math.min(edge.day ?? toDate.day ?? fromDate.end, fromDate.end));
       const start = Math.max(from.x, xAt(transition) ?? from.x);
       const end = Math.min(xAt(transition + 1) ?? from.x + from.span, from.x + from.span);
@@ -1081,30 +1304,41 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       }, {from:usedPorts.get(from), to:usedPorts.get(to), arrowSize});
       if (!route?.segments.length) continue;
       const [arrivalStart, arrivalEnd] = route.segments.at(-1);
-      const arrivalLength = Math.abs(arrivalEnd.x - arrivalStart.x) + Math.abs(arrivalEnd.y - arrivalStart.y);
-      const headSize = Math.min(arrowSize, Math.max(2, Math.floor(arrivalLength - 1)));
-      const markerId = headSize === arrowSize ? "evolution-arrow" : "evolution-arrow-" + headSize;
+      const dx = arrivalEnd.x - arrivalStart.x;
+      const dy = arrivalEnd.y - arrivalStart.y;
+      const arrivalLength = Math.hypot(dx, dy);
+      const headLength = Math.min(arrowSize, arrivalLength * 0.8);
+      const alongX = dx / arrivalLength * headLength;
+      const alongY = dy / arrivalLength * headLength;
+      const wingX = alongY * 0.55;
+      const wingY = alongX * 0.55;
+      const baseX = arrivalEnd.x - alongX;
+      const baseY = arrivalEnd.y - alongY;
+      const arrowPath = route.path +
+        ` M ${baseX + wingX} ${baseY - wingY} L ${arrivalEnd.x} ${arrivalEnd.y} L ${baseX - wingX} ${baseY + wingY}`;
       occupied.push(...route.segments);
       sourcePorts.set(from, port + 1);
       reservePort(from, route.source);
       reservePort(to, route.target);
       const label = nodes.get(edge.from).code + " → " + nodes.get(edge.to).code + " · " + edge.label +
         (edge.type === "switch" ? " · " + dateLabel(edge.day) + " 第 " + edge.order + " 次" : "");
-      const group = svg("g", {class:"evolution-link", tabindex:"0", role:"button", "aria-label":label});
-      const title = svg("title", {});
-      title.textContent = label;
-      group.append(title, svg("path", {class:"evolution-edge-halo", d:route.path, fill:"none"}),
-        svg("path", {class:"evolution-edge-hit", d:route.path, fill:"none", stroke:"transparent", "stroke-width":arrowSize <= 5 ? 7 : 12}),
-        svg("path", { class:"evolution-edge","data-from":edge.from,"data-to":edge.to,"data-from-visit":edge.fromVisit,"data-to-visit":edge.toVisit,"data-transition":edge.type === "switch" ? edge.path : "",d:route.path,fill:"none",stroke:"#187369",
-          "stroke-width":arrowSize <= 5 ? 1.2 : 1.8,"stroke-linejoin":"round","marker-end":"url(#" + markerId + ")" }));
-      group.addEventListener("click", () => onDocument(edge.path));
-      group.addEventListener("keydown", event => {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onDocument(edge.path); }
-      });
+      const group = svg("g", {class:"evolution-link", "aria-hidden":"true"});
+      group.append(svg("path", {class:"evolution-edge-halo", d:arrowPath, fill:"none"}),
+        svg("path", {class:"evolution-edge",d:arrowPath,fill:"none",stroke:edge.type==="activity" ? "#94a3b8" : "#586987",
+          "stroke-width":arrowSize <= 5 ? 1.2 : 1.65,"stroke-linejoin":"round","stroke-linecap":"round"}));
+      if (!edge.junction && edge.type!=="activity") {
+        const point = decisionPoint(route.segments, obstacles.concat(from,to), decisionPositions);
+        if (route.segments.length===1 && route.source.x===route.target.x) point.y -= Math.sign(dy)*arrowSize/2;
+        const kind = edge.kind ?? (edge.type==="fork" ? "分叉" : edge.type==="merge" ? "汇合" : edge.type==="switch" ? "切换" : "承接");
+        place(point,edge,kind+" · "+label);
+      }
       plot.append(group);
     }
 
+    // Unlinked summaries remain in the history reader. References do not imply causality.
+    stage.append(decisionLayer);
     const cards = new Map();
+    const rowsByNode = new Map();
     function focusDay(label) {
       if (label && expandedDate && label !== expandedDate) {
         expandedDate = "";
@@ -1140,7 +1374,14 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       dayStatus.textContent = label + " · " + runs + " 个 RUN" +
         " → " + (counts.get("experiment") ?? 0) + " 个 EX" +
         " → " + (counts.get("benchmark") ?? 0) + " 个 Benchmark" +
-        " → " + (counts.get("task") ?? 0) + " 个 TASK";
+        " → " + (counts.get("task") ?? 0) + " 个 TASK → " + (counts.get("investigation") ?? 0) + " 个 INV";
+    }
+
+    function fitAfterNodeClick() {
+      zoom = fitZoom;
+      heldHorizontal = null;
+      view.scrollTop = 0;
+      render();
     }
 
     function open(path, id) {
@@ -1159,15 +1400,19 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
     for (const [key, {x,y,span,visit,members}] of cardPositions) {
       const node = nodes.get(visit.nodeId);
       const card = make("button", "", "time-node map-node");
+      card.dataset.kind = node.type;
       card.dataset.path = node.main;
       card.dataset.visit = key;
       cards.set(key, card);
+      rowsByNode.set(node.id,key);
       card.style.left = x + "px";
       card.style.top = y + "px";
       card.style.height = cardHeight + "px";
       card.style.width = span + "px";
+      if (span < 40) card.classList.add("mark-only");
       if (span > cardWidth) {
         card.classList.add("map-span");
+        card.style.setProperty("--bar-end",(x+span-18)+"px");
       }
       const dates = visit.day !== undefined ? (visit.end > visit.day
         ? dateLabel(visit.day) + " → " + dateLabel(visit.end) : dateLabel(visit.day)) : "";
@@ -1181,7 +1426,7 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       const displayDate = dates ? dates.replace(/\d{4}-/g, "") : "";
       if (displayDate) meta.append("  ·  " + displayDate);
       if (visit.event && members.size === 1) meta.append("  #" + visit.event.order);
-      if (node.parallel) meta.append("  ·  并行");
+      if (node.batch) meta.append("  ·  并行批次 "+node.batch);
       caption.append(meta);
       caption.append(make("strong", node.name));
       if (appliedVertical <= 0.55) {
@@ -1189,13 +1434,13 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
         const localCode = node.code.replace(/^[A-Z]+-/, "");
         const shortCode = span < 40 ? localCode.replace(/^0+(?=\d+_v)/, "").replace("_v", "v") : localCode;
         compact.append(make("span", span >= 70 ? node.code : shortCode, "map-compact-code"));
-        if (span >= 70) compact.append(make("span", node.name, "map-compact-name"));
+        if (span >= 108) compact.append(make("span", node.name, "map-compact-name"));
         caption.append(compact);
       }
       card.append(caption);
       const edgeStatus = missingExperimentEdges.has(node.id) ? "unexplained" : unlinked.get(node.id);
-      if (edgeStatus === "independent" || edgeStatus === "unexplained") {
-        const label = edgeStatus === "independent" ? "独立 · 无边" : missingExperimentEdges.has(node.id) ? "缺承接边" : "缺边待核对";
+      if (edgeStatus === "unexplained") {
+        const label = missingExperimentEdges.has(node.id) ? "缺承接边" : "缺边待核对";
         card.dataset.edgeStatus = edgeStatus;
         card.append(make("span", label, "map-edge-status"));
         card.title += " · " + label;
@@ -1223,29 +1468,20 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
         caption.firstElementChild.prepend(expanded ? "▾ " : "▸ ");
         card.addEventListener("click", () => {
           branch = lineage(nodes, node.id).reverse().map(item => item.id);
-          if (expanded) {
-            branch.pop();
-            zoom = zoomFromHorizontal(horizontalFactor);
-            heldHorizontal = null;
-            view.scrollTop = 0;
-          } else {
-            preserveTrackScale = appliedVertical;
-          }
+          if (expanded) branch.pop();
           selected = node.id;
           expandedDate = "";
-          render();
+          fitAfterNodeClick();
           const current = [...container.querySelectorAll(".map-node")].find(item => item.dataset.path === node.main);
           current?.focus({preventScroll:true});
-          if (!expanded) {
-            const child = [...container.querySelectorAll(".timeline-lane")].find(lane => lane.dataset.parent === node.id);
-            const scroller = container.querySelector(".timeline-scroll");
-            if (child && child.getBoundingClientRect().top + cardHeight > scroller.getBoundingClientRect().bottom)
-              scroller.scrollTop = Math.max(0, child.offsetTop - bandHeader);
-          }
           publish();
         });
       } else {
-        card.addEventListener("click", () => open(node.main,node.id));
+        card.addEventListener("click", () => {
+          selected = node.id;
+          fitAfterNodeClick();
+          onDocument(node.main);
+        });
       }
       stage.append(card);
     }
@@ -1291,23 +1527,23 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
     const anchoredTick = ticks.find(tick => tick.label === scrollAnchor);
     const resizedTick = ticks.find(tick => tick.label === previousDate?.dataset.date);
     const unchangedDayLeft = resizedTick && Number.isFinite(dayFraction)
-      ? Math.max(0, resizedTick.x + dayFraction * resizedTick.width - 163) : oldLeft;
+      ? Math.max(0, resizedTick.x + dayFraction * resizedTick.width - gutter) : oldLeft;
     const incoming = restoredView;
     restoredView = null;
     const restoredTick = incoming && ticks.find(tick => tick.label === incoming.anchor);
     const restoredLeft = restoredTick
-      ? restoredTick.x + (Number.isFinite(incoming.offset) ? incoming.offset * restoredTick.width : 0) - 163
+      ? restoredTick.x + (Number.isFinite(incoming.offset) ? incoming.offset * restoredTick.width : 0) - gutter
       : incoming?.left;
     const zoomTick = zoomAnchor && ticks.find(tick => tick.label === zoomAnchor.label);
     const zoomLeft = zoomTick ? zoomTick.x + zoomAnchor.fraction * zoomTick.width - zoomAnchor.screenX : undefined;
     zoomAnchor = null;
     view.scrollLeft = Number.isFinite(zoomLeft) ? Math.max(0, zoomLeft) : Number.isFinite(restoredLeft) ? Math.max(0,restoredLeft)
-      : anchoredTick ? Math.max(0, anchoredTick.x - 163) : unchangedDayLeft;
+      : anchoredTick ? Math.max(0, anchoredTick.x - gutter) : unchangedDayLeft;
     scrollAnchor = "";
     view.scrollTop = Number.isFinite(incoming?.top) ? Math.max(0,incoming.top)
       : oldTop * appliedVertical / oldVerticalFactor;
     readScroll = () => {
-      const origin = view.scrollLeft + 163;
+      const origin = view.scrollLeft + gutter;
       const tick = origin < unknownStart && ticks.findLast(item => item.x <= origin);
       return tick ? {anchor:tick.label, offset:Number(((origin-tick.x)/tick.width).toFixed(4)), top:Math.round(view.scrollTop)}
         : {left:Math.round(view.scrollLeft), top:Math.round(view.scrollTop)};
@@ -1324,7 +1560,7 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       });
     }, {passive:true});
     requestAnimationFrame(() => {
-      if (!view.isConnected || !view.clientHeight || Math.abs(view.clientHeight - layoutHeight) <= 2) return;
+      if (!view.isConnected || !view.clientHeight || (Math.abs(view.clientHeight - availableHeight) <= 2)) return;
       availableHeight = view.clientHeight;
       render();
     });
@@ -1410,14 +1646,18 @@ export function createTimeline(container, { onDocument, onBack, onViewChange }) 
       expandedDate = validDate(view.expanded) && view.expanded === focusedDate ? view.expanded : "";
       selected = model.nodes.has(view.selected) ? view.selected : identity(path)?.id ?? "";
       branch = [];
-      for (const id of Array.isArray(view.branch) ? view.branch.slice(0,3) : []) {
+      const route = Array.isArray(view.branch) ? view.branch.slice(0,4) : [];
+      const first = model.nodes.get(route[0]);
+      if (first?.type === "task" && first.parent) route.unshift(first.parent);
+      for (const id of route) {
         const node = model.nodes.get(id);
         if (!node || node.type === "run" || node.parent !== branch.at(-1)) break;
         branch.push(id);
       }
       readScroll = () => ({});
       restoredView = { ...view, top:Number.isFinite(view.top) ? view.top : 0 };
-      scrollAnchor = focusedDate;
+      scrollAnchor = view.date === undefined && !view.anchor && !Number.isFinite(view.left)
+        ? dateLabel(parseDate(focusedDate).day - 7) : focusedDate;
       render();
     },
     getView,

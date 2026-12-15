@@ -1,18 +1,61 @@
 # 候选数据集总库
 
+导航名称：候选数据总库
+
+**合成教学示例。** 本页登记数据集的来源、版本、许可、划分与校验摘要。**候选数据不等于已采用**；每个任务实际选用了哪一条、哪一版，记在对应任务的 `benchmark_definition.md`。
+
+| 编号 | 名称 | 来源 | 划分 | 状态 |
+| --- | --- | --- | --- | --- |
+| DATA-001 | 项目 C/C++ 开发数据 | 真实项目来源（仅文字引用） | train 200／dev 60 | 实物在源项目历史位置，本模板不登记未经确认的路径 |
+| DATA-002 | 模拟文件级复核分类集 | 教学虚构 | train 600／discovery 80／val 80／sealed 120 | 供 TASK-001 演示 |
+| DATA-003 | 模拟函数定位集 | 教学虚构 | train 196／val 49／test 99 | 供 TASK-002 演示 |
+
 ## DATA-001 项目 C/C++ 开发数据
 
-源项目有冻结 C/C++ train200 及 C/C++ dev60。dev60 可用于函数集合定位的开发评测。任务内的实际选用、版本、协议与历史分数见 [TASK-002 的 benchmark 索引](../evaluation_tasks/TASK-002_function_selection/benchmarks/benchmark_index.md)。
+源项目有冻结的 C/C++ `train200` 与 `dev60`。`dev60` 可用于函数集合定位的开发评测。
+
+任务内的实际选用、版本、协议与历史分数见 [TASK-002 的 benchmark 索引](../evaluation_tasks/TASK-002_function_selection/benchmarks/benchmark_index.md)。
+
+**限制**：本模板只有文字示例，不登记未经确认的数据路径与校验摘要。实物沿用源项目历史位置。
 
 ## DATA-002 模拟文件级复核分类集
 
-供 TASK-001 演示，使用虚构文件 ID 与标签。登记示例见 [TASK-001 基准](../evaluation_tasks/TASK-001_binary_classification/benchmarks/BM-001_v1/benchmark_definition.md)。
+供 TASK-001 演示，使用虚构文件 ID 与标签。
+
+| 项目 | 约定 |
+| --- | --- |
+| 来源 | 教学虚构，不代表任何真实语料 |
+| 版本 | v1 |
+| 许可 | 教学用，可自由复制 |
+| 划分 | train 600 ／ discovery 80 ／ val 80 ／ sealed 120 |
+| 长文件定义 | 原始输入至少 16,384 tokens；val 中长文件与短文件各 40，各组 20 个复核正例 |
+| 划分规则 | 同一项目只进入一个划分；近重复文件在划分前合并归组 |
+| 校验摘要 | v1 manifest SHA-256 见下方文件索引 |
 
 ### 文件索引
 
 | 划分 | 项目路径 | 样本数 | 内容 |
 | --- | --- | ---: | --- |
-| 独立验证 | [validation_index.csv](DATA-002/v1/validation_index.csv) | 80 | 模拟样本 ID 与分组 |
-| 版本清单 | [manifest.json](DATA-002/v1/manifest.json) | 80 | v1 范围及验证索引 SHA-256 |
+| 独立验证 | [validation_index.csv](DATA-002/v1/validation_index.csv) | 80 | 模拟样本 ID 与分组（长／短、是否正例） |
+| 版本清单 | [manifest.json](DATA-002/v1/manifest.json) | 80 | v1 范围及各文件 SHA-256 |
 
-此教学例提供独立验证索引和模拟预测产物。正式训练划分及原始文件不在示例包中。DATA-001 的实物沿用源项目历史位置，此模板只有文字示例，不登记未经确认的数据路径。
+**限制**：本教学例只提供独立验证索引与模拟预测产物；正式训练划分与原始文件不在示例包中。sealed 120 本例未使用。
+
+登记示例见 [TASK-001 基准定义](../evaluation_tasks/TASK-001_binary_classification/benchmarks/BM-001_v1/benchmark_definition.md)。
+
+## DATA-003 模拟函数定位集
+
+供 TASK-002 演示，使用虚构函数 ID 与标签。
+
+| 项目 | 约定 |
+| --- | --- |
+| 来源 | 教学虚构 |
+| 版本 | v1 |
+| 许可 | 教学用，可自由复制 |
+| 划分 | train 196 ／ val 49 ／ test 99 |
+| 单答案子集 | 从 115 道测试题中筛出**恰好一个正确修复函数**的 99 道 |
+| 校验摘要 | manifest SHA-256 见对应版本清单 |
+
+**限制**：只在教学示例中使用；真实项目的函数定位数据必须登记实际来源目录与逐文件 sha256。单答案 99 题与集合 115 题的**分母不同，成绩不混比**。
+
+**登记纪律**：数据集登记原始版本、来源、许可、生成步骤与校验摘要。训练监督与正式推理输入分开；验证与封存数据按其约定用途使用。**数据本体不复制进科研目录，只登记路径与校验摘要。**

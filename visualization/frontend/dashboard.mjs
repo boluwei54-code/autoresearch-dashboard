@@ -7,7 +7,7 @@ const rootDocuments = new Map([
 ]);
 
 const sections = new Map([
-  ["questions", "研究问题"], ["benchmarks", "候选数据集"], ["evaluation_tasks", "测评任务"], ["methods", "方法与对标"],
+  ["investigations", "研究议题"], ["questions", "研究问题"], ["benchmarks", "候选数据集"], ["evaluation_tasks", "测评任务"], ["methods", "方法与对标"],
   ["constraints", "自迭代约束"], ["experiments", "实验与运行"], ["analyses", "结果分析"],
   ["hypotheses", "假设与检验"], ["decisions", "研究决策"], ["resources", "资源"],
 ]);
@@ -21,10 +21,21 @@ export function documentPath(relativePath) {
     ? [section, ...parts].join("/") : null;
 }
 
+// GitHub-style heading anchor: lowercase, drop punctuation, spaces to hyphens.
+export function anchorId(text) {
+  return String(text).replace(/`([^`]*)`/g, "$1").replace(/\*+/g, "").trim().toLowerCase()
+    .replace(/[^\p{L}\p{N}_\-\s]/gu, "").replace(/\s+/g, "-").replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+// A `#fragment` addresses a heading inside the target document; it is not part of
+// the document path. Resolving it as one would make the link unopenable.
 export function resolveDocument(current, target) {
   if (/^[a-z][a-z\d+.-]*:|^\//i.test(target)) return null;
+  const file = target.split("#")[0];
+  if (!file) return current;
   const path = current.split("/").slice(0, -1);
-  for (const part of target.split("/")) {
+  for (const part of file.split("/")) {
     if (part === "..") {
       if (!path.length) return null;
       path.pop();
@@ -48,9 +59,11 @@ export function parseLocation(hash) {
   try { raw = decodeURIComponent(path); } catch { return null; }
   const slash = raw.indexOf("/");
   const projectId = slash < 0 ? raw : raw.slice(0, slash);
-  const document = slash < 0 ? "" : raw.slice(slash + 1);
+  const rest = slash < 0 ? "" : raw.slice(slash + 1);
+  const cut = rest.indexOf("#");
+  const state = {projectId, document: cut < 0 ? rest : rest.slice(0, cut)};
+  if (cut >= 0) state.anchor = rest.slice(cut + 1);
   if (!/^\d+$/.test(projectId)) return null;
-  const state = {projectId, document};
   const serialized = new URLSearchParams(query).get("view");
   if (serialized) {
     try {
@@ -116,7 +129,9 @@ function markdown(source, follow) {
       block.append(element("code", code.join("\n")));
       result.append(block);
     } else if (heading) {
-      result.append(rich("h" + heading[1].length, heading[2]));
+      const node = rich("h" + heading[1].length, heading[2]);
+      node.id = anchorId(heading[2]);
+      result.append(node);
     } else if (item) {
       const tag = item[1] ? "ul" : "ol";
       const list = element(tag);
@@ -242,6 +257,20 @@ function start() {
   const body = document.querySelector("#document-body");
   const timeline = createTimeline(timelinePanel, {
     onDocument: path => show(path),
+    projectDocuments: branch => {
+      if (!active) return [];
+      const task = branch.find(id=>/^evaluation_tasks\/TASK-[^/]+$/.test(id));
+      const benchmark = branch.find(id=>/\/BM-\d+_v\d+$/.test(id));
+      const taskIndex = task && task + "/benchmarks/benchmark_index.md";
+      return [...active.documents].flatMap(([path, source]) => {
+        const localPath = benchmark && path.startsWith(benchmark + "/")
+          ? path.slice(benchmark.length + 1) : "";
+        if (!rootDocuments.has(path) && !path.startsWith("investigations/") && path !== "evaluation_tasks/evaluation_task_index.md" &&
+            path !== taskIndex && !/^(?:benchmark_[^/]+|baselines\/[^/]+|experiments\/experiment_overview)\.md$/.test(localPath)) return [];
+        const title = /^#\s+(.+)$/m.exec(source)?.[1];
+        return [{path, label:rootDocuments.get(path) ?? title ?? path.split("/").at(-1)}];
+      });
+    },
     onViewChange: replace => saveView(replace),
     onBack: () => {
       hideReader({save:false});
@@ -285,22 +314,32 @@ function start() {
     if (readerPath && !article.hidden) saveView(true);
   }, {passive:true});
 
-  function show(path, { push = true } = {}) {
-    readerPath = path;
+  function show(path, { push = true, anchor: requested = "" } = {}) {
+    const [file, fragment] = path.split("#");
+    const anchor = anchorId(requested || fragment || "");
+    readerPath = file;
     article.hidden = false;
-    body.replaceChildren(markdown(active.documents.get(path), target => {
-      const resolved = resolveDocument(path, target);
+    body.replaceChildren(markdown(active.documents.get(file), target => {
+      const resolved = resolveDocument(file, target);
       if (active.documents.has(resolved)) {
-        return { href: documentHref(active.id, resolved, timeline.getView()), open: () => show(resolved) };
+        const destination = resolved.split("#")[0];
+        const hash = resolved.slice(destination.length + 1);
+        return {
+          href: documentHref(active.id, destination, timeline.getView()) + (hash ? "#" + encodeURIComponent(hash) : ""),
+          open: () => show(resolved),
+        };
       }
       if (/^https?:\/\//i.test(target)) return { href: target };
       return null;
     }));
-    article.scrollTop = 0;
+    if (anchor) {
+      const target = body.querySelector("#" + CSS.escape(anchor));
+      if (target) article.scrollTop = target.offsetTop - article.offsetTop;
+    } else article.scrollTop = 0;
     if (push) saveView();
   }
 
-  function openProject(project, requestedDocument = "", view = {}) {
+  function openProject(project, requestedDocument = "", view = {}, requestedAnchor = "") {
     active = project;
     home.hidden = true;
     workspace.hidden = false;
@@ -310,9 +349,10 @@ function start() {
     const fallback = project.documents.has("research_question.md") ? "research_question.md" : project.documents.keys().next().value;
     const target = found ? requestedDocument : fallback;
     const graph = buildResearchGraph(project.documents, resolveDocument);
+    graph.projectName = project.name;
     timeline.setModel(graph, found ? target : "", view);
     if (target && (found || !graph.nodes.size)) {
-      show(target, {push:false});
+      show(target, {push:false, anchor: requestedAnchor});
       if (Number.isFinite(view.readerTop)) article.scrollTop = Math.max(0,view.readerTop);
     }
     if (!found && !requestedDocument && !location.hash) setLocation(project.id);
@@ -320,8 +360,7 @@ function start() {
     feedback.textContent = requestedDocument && !found ? "未找到指定文档。" : "";
   }
 
-  const requestedAPI = new URLSearchParams(location.search).get("api");
-  let apiOrigin = location.origin;
+  const requestedAPI = new URLSearchParams(location.search).get("api");  let apiOrigin = location.origin;
   if (requestedAPI) {
     try {
       const address = new URL(requestedAPI);
@@ -337,18 +376,18 @@ function start() {
     return data;
   }
 
-  async function loadProject(id, requestedDocument = "", view) {
+  async function loadProject(id, requestedDocument = "", view, requestedAnchor = "") {
     const ticket = ++generation;
     loading = true;
     feedback.textContent = "读取项目文档…";
     try {
       const project = await readApi("/api/workspaces/" + id);
       const entries = Object.entries(project.documents);
-      const hasTaskStructure = entries.some(([path]) => path.startsWith("evaluation_tasks/"));
+      const hasTaskStructure = entries.some(([path]) => /^(evaluation_tasks|investigations)\//.test(path));
       const documents = new Map(hasTaskStructure
-        ? entries.filter(([path]) => rootDocuments.has(path) || path.startsWith("evaluation_tasks/"))
+        ? entries.filter(([path]) => path.startsWith("investigations/") || rootDocuments.has(path) || path.startsWith("evaluation_tasks/"))
         : entries);
-      if (generation === ticket) openProject({ ...project, documents }, requestedDocument, view);
+      if (generation === ticket) openProject({ ...project, documents }, requestedDocument, view, requestedAnchor);
     } catch (error) {
       if (generation === ticket) {
         loading = false;
@@ -373,7 +412,14 @@ function start() {
         const card = element("a");
         card.className = "folder-card";
         card.href = "#" + project.id;
-        card.append(element("strong", project.name));
+        const cover = element("div");
+        cover.className = "project-cover";
+        for (const offset of [0, 12, 29, 37, 55]) {
+          const line = element("i");
+          line.style.marginLeft = offset+"%";
+          cover.append(line);
+        }
+        card.append(cover,element("strong", project.name),element("span","打开工作区  ↗"));
         card.addEventListener("click", event => {
           if (!plainClick(event)) return;
           event.preventDefault();
@@ -390,7 +436,7 @@ function start() {
     if (location.hash === routed) return;
     routed = location.hash;
     const parsed = parseLocation(location.hash);
-    if (parsed) loadProject(parsed.projectId, parsed.document, parsed.view);
+    if (parsed) loadProject(parsed.projectId, parsed.document, parsed.view, parsed.anchor);
     else renderHome();
   }
 
