@@ -12,7 +12,7 @@
 
 ```bash
 cd <skill 目录>/visualization
-go run ./backend           # 或使用已编译的 wblviz 可执行文件
+go run ./backend           # 或使用已编译的 cs-rsi 可执行文件
 ```
 
 启动后打开输出里的本地地址。地址只监听本机，不对外暴露。

@@ -1,7 +1,7 @@
 {
   "dataset": "DATA-002",
   "version": "v1",
-  "source": "wblreaserch synthetic teaching example",
+  "source": "CS-RSI synthetic teaching example",
   "scope": "Validation sample index. This example supplies simulated IDs and groups only; no raw files or training split are bundled.",
   "splits": {
     "validation": {

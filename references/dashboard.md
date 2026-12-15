@@ -1,10 +1,10 @@
 # 登记科研目录与打开文档图
 
-收到「把某个目录登记到 wblreaserch」时，读取目录确认它包含约定的 Markdown。执行以下命令，用用户给的绝对路径替换示例路径。名称可选。工具按规范化绝对路径去重，同一目录重复登记会更新名称，并保留原项目编号。
+收到「把某个目录登记到 CS-RSI」时，读取目录确认它包含约定的 Markdown。执行以下命令，用用户给的绝对路径替换示例路径。名称可选。工具按规范化绝对路径去重，同一目录重复登记会更新名称，并保留原项目编号。
 
 ```sh
-./visualization/wblviz register --name "项目名称" /path/to/research
-./visualization/wblviz serve
+./visualization/cs-rsi register --name "项目名称" /path/to/research
+./visualization/cs-rsi serve
 ```
 
 前端、Go 后端与本机登记库集中在 `visualization/`，启动与分开运行方法见[可视化说明](../visualization/README.md)。打开 `http://127.0.0.1:8765`。首页读取持久登记列表，点击项目卡打开文档图。若刚登记新项目，点击「刷新登记列表」。文档在打开项目或刷新浏览器时从原工作区读取。项目页直接显示时间图。点击节点展开下一层，点击上方对应的「查看正文」打开节点说明。正文中的相对 Markdown 链接可直接打开对应文档。

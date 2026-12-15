@@ -1,4 +1,4 @@
-<h1 align="center">自动科研迭代面板</h1>
+<h1 align="center">CS-RSI · 自动科研迭代面板</h1>
 
 <p align="center"><strong>面向计算机科学的自动科研迭代技能与可视化面板</strong></p>
 
@@ -25,15 +25,15 @@
 需要 Go 1.24 或更新版本，以及本机 C 编译器。在仓库根目录运行：
 
 ```sh
-./visualization/wblviz register --name "科研模板示例" "$PWD/templates"
-./visualization/wblviz serve
+./visualization/cs-rsi register --name "科研模板示例" "$PWD/templates"
+./visualization/cs-rsi serve
 ```
 
 打开[本地面板](http://127.0.0.1:8765)，选择已登记的项目。点击卡片展开下一层，点击左侧名称阅读正文。
 
 ## 自动迭代技能
 
-将此仓库安装到 Codex 的技能目录，使用 [SKILL.md](SKILL.md) 声明的技能名调用。结合[迭代指南](references/iteration.md)和[目录规范](references/registry.md)，可以查看何时新建基准、实验或运行，以及各阶段应写回哪些文档。
+将此仓库安装到 Codex 的技能目录，使用 `$CS-RSI` 调用 [SKILL.md](SKILL.md)。结合[迭代指南](references/iteration.md)和[目录规范](references/registry.md)，可以查看何时新建基准、实验或运行，以及各阶段应写回哪些文档。
 
 使用 Node.js 严格校验科研目录：
 

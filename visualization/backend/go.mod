@@ -1,4 +1,4 @@
-module wblreaserch/visualization
+module CS-RSI/visualization
 
 go 1.24.0
 

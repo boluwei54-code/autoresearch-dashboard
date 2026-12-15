@@ -1,9 +1,9 @@
 ---
-name: wblreaserch
+name: CS-RSI
 description: Use when planning, resuming, or reviewing a research project with a benchmark, baseline methods, hypothesis-driven experiments, and evidence records, or when registering its local research dashboard.
 ---
 
-# WBL 科研协作
+# CS-RSI 科研协作
 
 本 skill 管一套**自动科研**的记录与推进：以 INV（科学问题及其演变）统领 TASK（测什么）→ Benchmark（用什么数据、怎么判分）→ EX（本轮试什么机制）→ RUN（一次实际执行），每层用 Markdown 落盘，用 `visualization/` 里的脚本校验并渲染成图谱。项目记录留在用户的工作区，本目录只存通用指南、模板与展示工具。
 
